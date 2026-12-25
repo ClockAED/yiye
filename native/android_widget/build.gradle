@@ -1,0 +1,44 @@
+// Android library that provides the "Yiye" home screen widgets and the
+// Godot v2 plugin used to keep them in sync with the app.
+//
+// Build (release AAR):
+//   native\android_widget\gradlew.bat -p native\android_widget assembleRelease
+// The resulting AAR is copied to res://addons/yiye_widget/yiye_widget.aar by
+// tools\build_widget_plugin.ps1.
+
+plugins {
+    id 'com.android.library' version '8.13.2'
+}
+
+def godotLib = file("../../android/build/libs/release/godot-lib.template_release.aar")
+
+android {
+    namespace 'com.yiye.notes.widget'
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 24
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    lint {
+        abortOnError = false
+    }
+}
+
+dependencies {
+    if (!godotLib.exists()) {
+        throw new GradleException("Godot Android build template is missing: ${godotLib}. Install it from the Godot editor (Project > Install Android Build Template) first.")
+    }
+    compileOnly files(godotLib)
+}

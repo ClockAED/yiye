@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Godot v2 Android plugin: keeps the widget snapshot in sync with the app. -->
+        <meta-data
+            android:name="org.godotengine.plugin.v2.YiyeWidget"
+            android:value="com.yiye.notes.widget.YiyeWidgetPlugin" />
+
+        <!-- Invisible trampoline for widget taps: records the tapped note id and
+             forwards to the normal launcher activity. -->
+        <activity
+            android:name="com.yiye.notes.widget.YiyeWidgetClickActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- 4x2 widget: three most recent notes in a compact list. -->
+        <receiver
+            android:name="com.yiye.notes.widget.YiyeWidgetCompactProvider"
+            android:exported="false"
+            android:label="@string/yiye_widget_compact_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/yiye_widget_compact_info" />
+        </receiver>
+
+        <!-- 4x4 widget: the same three notes with more room for previews and time. -->
+        <receiver
+            android:name="com.yiye.notes.widget.YiyeWidgetRoomyProvider"
+            android:exported="false"
+            android:label="@string/yiye_widget_roomy_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/yiye_widget_roomy_info" />
+        </receiver>
+    </application>
+
+</manifest>

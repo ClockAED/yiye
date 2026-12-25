@@ -1,0 +1,212 @@
+name: Build Android Release APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_RELEASE: 4.8-stable
+  GODOT_TEMPLATE_VERSION: 4.8.stable
+  ANDROID_COMPILE_SDK: "36"
+  ANDROID_BUILD_TOOLS: "36.1.0"
+
+jobs:
+  build:
+    name: Export signed Android release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          {
+            echo "ANDROID_HOME=$SDK_ROOT"
+            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+          } >> "$GITHUB_ENV"
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager was not found. Set ANDROID_HOME to an Android SDK with cmdline-tools."
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install \
+            "platform-tools" \
+            "platforms;android-${ANDROID_COMPILE_SDK}" \
+            "build-tools;${ANDROID_BUILD_TOOLS}"
+
+      - name: Create tool cache directories
+        run: mkdir -p "$HOME/.cache/yiye-ci" "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_VERSION}"
+
+      - name: Cache Godot, export templates and Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/yiye-ci/godot
+            ~/.local/share/godot/export_templates/4.8.stable
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: yiye-ci-godot-${{ env.GODOT_RELEASE }}-gradle-${{ hashFiles('native/android_widget/**/*.gradle', 'native/android_widget/gradle/wrapper/gradle-wrapper.properties', 'native/android_widget/gradle.properties') }}
+          restore-keys: |
+            yiye-ci-godot-${{ env.GODOT_RELEASE }}-gradle-
+            yiye-ci-godot-${{ env.GODOT_RELEASE }}-
+
+      - name: Download Godot and Android export template
+        run: |
+          set -euo pipefail
+          GODOT_DIR="$HOME/.cache/yiye-ci/godot"
+          GODOT_BIN="$GODOT_DIR/Godot_v${GODOT_RELEASE}_linux.x86_64"
+          if [ ! -x "$GODOT_BIN" ]; then
+            echo "Downloading Godot ${GODOT_RELEASE}..."
+            mkdir -p "$GODOT_DIR"
+            curl -fsSL --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/godot.zip" \
+              "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+            unzip -q -o "$RUNNER_TEMP/godot.zip" -d "$GODOT_DIR"
+            chmod +x "$GODOT_BIN"
+            rm -f "$RUNNER_TEMP/godot.zip"
+          fi
+          echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
+
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_VERSION}"
+          if [ ! -f "$TEMPLATE_DIR/android_source.zip" ] || [ ! -f "$TEMPLATE_DIR/android_release.apk" ] || [ ! -f "$TEMPLATE_DIR/version.txt" ]; then
+            echo "Downloading Godot export templates (only Android files are extracted and cached)..."
+            mkdir -p "$TEMPLATE_DIR"
+            curl -fsSL --retry 3 --retry-delay 2 -o "$RUNNER_TEMP/export_templates.tpz" \
+              "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz"
+            unzip -q -j "$RUNNER_TEMP/export_templates.tpz" \
+              "templates/android_release.apk" \
+              "templates/android_source.zip" \
+              "templates/version.txt" \
+              -d "$TEMPLATE_DIR"
+            rm -f "$RUNNER_TEMP/export_templates.tpz"
+          fi
+
+      - name: Install Android build template
+        run: |
+          set -euo pipefail
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_VERSION}"
+          mkdir -p android/build
+          unzip -q -o "$TEMPLATE_DIR/android_source.zip" -d android/build
+          printf '%s\n' "$GODOT_TEMPLATE_VERSION" > android/.build_version
+          chmod +x android/build/gradlew
+          test -f android/build/libs/release/godot-lib.template_release.aar
+
+      - name: Build home screen widget plugin AAR
+        run: |
+          set -euo pipefail
+          cd native/android_widget
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          cd ../..
+          mkdir -p addons/yiye_widget
+          cp native/android_widget/build/outputs/aar/yiye_widget-release.aar addons/yiye_widget/yiye_widget.aar
+          test -s addons/yiye_widget/yiye_widget.aar
+
+      - name: Import project
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path . --import
+
+      - name: Run storage tests
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path . --script res://tests/run_tests.gd
+
+      - name: Prepare signing key and APK name
+        id: prep
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Missing repository secrets ANDROID_KEYSTORE_BASE64 and/or ANDROID_KEYSTORE_PASSWORD. See README.md (GitHub Actions 自动构建)."
+            exit 1
+          fi
+
+          VERSION="$(sed -n 's/^config\/version="\([^"]*\)"[[:space:]]*$/\1/p' project.godot | tr -d '\r')"
+          PRESET_VERSION="$(sed -n 's/^version\/name="\([^"]*\)"[[:space:]]*$/\1/p' export_presets.cfg | tr -d '\r')"
+          if [ -z "$VERSION" ] || [ "$VERSION" != "$PRESET_VERSION" ]; then
+            echo "::error::Version mismatch: project.godot config/version='$VERSION', export_presets.cfg version/name='$PRESET_VERSION'."
+            exit 1
+          fi
+
+          APK_NAME="yiye-v${VERSION}-release.apk"
+          mkdir -p android/keystore
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > android/keystore/yiye-release.keystore
+          {
+            echo "VERSION=$VERSION"
+            echo "APK_NAME=$APK_NAME"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$GITHUB_WORKSPACE/android/keystore/yiye-release.keystore"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=yiye"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KEYSTORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+          echo "APK path: build/android/$APK_NAME"
+
+      - name: Export signed release APK
+        run: |
+          set -euo pipefail
+          mkdir -p build/android
+          "$GODOT_BIN" --headless --path . --export-release "Android" "build/android/${APK_NAME}"
+          APK="build/android/${APK_NAME}"
+          test -s "$APK"
+
+          BUILD_TOOLS="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}/build-tools/${ANDROID_BUILD_TOOLS}"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          "$BUILD_TOOLS/zipalign" -c -P 16 4 "$APK"
+
+          BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$APK")"
+          echo "$BADGING" | grep -E "^(package:|application-label:|native-code:)"
+          echo "$BADGING" | grep -q "versionName='${VERSION}'"
+          if echo "$BADGING" | grep -q "application-debuggable"; then
+            echo "::error::Exported APK is debuggable."
+            exit 1
+          fi
+
+          cd build/android
+          sha256sum "$APK_NAME" > "${APK_NAME}.sha256"
+          SIZE="$(stat -c%s "$APK_NAME")"
+          SHA="$(cut -d' ' -f1 "${APK_NAME}.sha256")"
+          {
+            echo "## 一页 Android Release APK"
+            echo ""
+            echo "- 版本：\`${VERSION}\`"
+            echo "- 文件：\`${APK_NAME}\`"
+            echo "- 大小：${SIZE} 字节"
+            echo "- SHA-256：\`${SHA}\`"
+            echo ""
+            echo "请在本次 Actions 运行页面的 Artifacts 中下载（保留 30 天）。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yiye-v${{ env.VERSION }}-release
+          path: |
+            build/android/yiye-v${{ env.VERSION }}-release.apk
+            build/android/yiye-v${{ env.VERSION }}-release.apk.sha256
+          if-no-files-found: error
+          retention-days: 30

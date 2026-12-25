@@ -1,0 +1,29 @@
+# Godot 4+ editor/import cache
+.godot/
+
+# Android build template, Gradle outputs, signed APKs and local signing secrets
+# (CI installs the template from the official Godot export templates)
+/android/
+/build/
+
+# Compiled home screen widget plugin. Rebuilt from native/android_widget by
+# tools/build_widget_plugin.ps1 locally and by .github/workflows/android-release.yml in CI.
+/addons/yiye_widget/yiye_widget.aar
+
+# Gradle caches/output for the standalone widget plugin project (wrapper is tracked)
+/native/android_widget/.gradle/
+/native/android_widget/build/
+
+# Signing material and exported packages must never be committed
+*.keystore
+*.jks
+*.p12
+keystore.properties
+*.apk
+*.aab
+*.idsig
+
+# Local OS / editor noise
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="yiye_widget_compact_label">一页 · 最近笔记 4×2</string>
+    <string name="yiye_widget_roomy_label">一页 · 最近笔记 4×4</string>
+    <string name="yiye_widget_compact_description">在桌面查看最近 3 条笔记，点按任意一条直接打开。</string>
+    <string name="yiye_widget_roomy_description">在桌面查看最近 3 条笔记的标题、摘要与更新时间，点按直接打开。</string>
+</resources>
